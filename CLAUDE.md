@@ -20,9 +20,17 @@ Browser FPS driven by a Wahoo KICKR over Web Bluetooth. Everything is in `index.
     game-over screens).
   - Fallback: Cycling Power service 0x1818, measurement 0x2A63 (read only, cadence from crank revs).
   - Older KICKR firmware without FTMS would need Wahoo's own control characteristic; not done.
-- World: `HILL` (0.5) scales all terrain height and so the grades. Closed Catmull-Rom road (`curve`, sampled into `pts`, M = 4000), `hills(x, z)` height
-  function, road profile smoothed, ground flattened next to the road via a spatial grid.
-  `track(s, lateral)` returns position, tangent, right vector and grade at distance s.
+- World: a generated city. `CORNERS` lists the street corners of the loop; the road is a closed
+  Catmull-Rom curve through them with rounded corners (`curve`, sampled into `pts`, M = 4000).
+  `elev(s)` gives the road height (gentle waves, a hump over the bridge, a hill), then it is smoothed.
+  `track(s, lateral)` returns position, tangent, right vector and grade at distance s; `zone(s)` says
+  chinatown, bridge or les. `rnd()` is a seeded random number generator, so the city is the same on
+  every load: use it, not `Math.random()`, for anything that builds the world.
+  - Buildings: `makeFacade()` draws a tenement front on a canvas (windows, fire escape, shop, awning);
+    every building using that drawing goes into one mesh. Plain walls and roofs are one more mesh.
+  - Signs, lanterns, cars, lamps, trees and the skyline are instanced (`instances()`).
+  - Sideways layout in metres from the centre line: riding lane to `ROAD_HALF` (6), parked cars to
+    `CURB` (7.6), sidewalk to `FRONT` (11.5), then buildings.
 - Bike (handlebars, front wheel), blaster attached to the camera, tracers, explosions, WebAudio sfx.
 - Enemies: `spawnDrone`, `spawnHunter`, `spawnRing`. Hit tests are ray vs bounding sphere.
 - Gamepad: `padInput(dt)` runs every frame (aim, dodge, fire, pause, restart). Standard mapping only.

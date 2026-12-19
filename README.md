@@ -1,7 +1,7 @@
 # Armed Cyclist
 
 A first-person shooter played from a bicycle on a Wahoo KICKR smart trainer:
-pedalling moves you through the world.
+pedalling moves you through Chinatown, over a bridge and around the Lower East Side.
 
 Started 19 December 2026.
 
@@ -45,8 +45,12 @@ else's bike gets reviewed.
 - One file, `index.html`. Three.js 0.170 loaded from the jsdelivr CDN (needs internet),
   pinned with an integrity hash (checked by Chrome and Edge 127 or later; older browsers
   load it unchecked).
-- Looping 4.4 km road through rolling hills: grade about 3% at the median, 8% at the
-  steep end, 13% at most (`HILL` in the script scales this). Speed comes from real
+- A 4.5 km loop of city streets at early evening: Chinatown (lanterns, shop signs, a
+  gate), a suspension bridge, then the Lower East Side. The city is drawn by the script
+  itself; there are no image files, and it is the same city every time. It is a made-up
+  street plan in the style of the neighbourhood, not a map of it.
+- Grades: about 1.5% at the median and 4.6% at the steep end. The bridge climbs at up
+  to 7.4% and there is a shorter hill on the Lower East Side. Speed comes from real
   cycling physics (rider weight + 9 kg bike, grade, rolling resistance, wind drag).
 - Once a second the current grade is sent to the KICKR, scaled by "Hill feel", with the
   same rolling resistance and drag numbers the game uses.
