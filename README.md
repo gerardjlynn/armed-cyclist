@@ -10,6 +10,9 @@ Notes and research live in the gnomon vault `armed-cyclist`
 
 ## Play
 
+Play it in Chrome or Edge at https://gerardjlynn.github.io/armed-cyclist/ (nothing to
+install). Or run it from this folder:
+
 1. Close Zwift or the Wahoo app (the KICKR talks to one app at a time).
 2. Open `index.html` in Chrome or Edge. Safari and Firefox have no Web Bluetooth.
    If the Bluetooth picker does not appear when opening the file directly, serve it:
