@@ -52,6 +52,8 @@ else's bike gets reviewed.
   same rolling resistance and drag numbers the game uses.
 - If the trainer drops, the game tries to reconnect 20 times (a minute or more); the
   keyboard works meanwhile. Pausing sets the trainer to a flat road.
+- Aim help: a shot counts when it passes within about 2 degrees of a target, and the
+  cross turns yellow when it is on one, red on a hit.
 - Drones hover ahead and fire. Red hunters chase from behind. Blue rings restore the shield.
 - Shield recharges in proportion to watts. Above 130% of FTP, Overdrive: no blaster heat.
 - A wave every kilometre: drones come more often and fire more often, hunters get faster.

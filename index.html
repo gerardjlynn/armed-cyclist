@@ -14,6 +14,9 @@
   #crosshair::before, #crosshair::after { content: ""; position: absolute; background: var(--hud); box-shadow: 0 0 4px #000; }
   #crosshair::before { left: 12px; top: 0; width: 2px; height: 26px; }
   #crosshair::after { top: 12px; left: 0; height: 2px; width: 26px; }
+  #crosshair.on { outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 50%; }
+  #crosshair.on::before, #crosshair.on::after { background: var(--accent); }
+  #crosshair.hit { outline: 3px solid var(--bad); outline-offset: 5px; border-radius: 50%; }
   #crosshair.hit::before, #crosshair.hit::after { background: var(--bad); }
   .panel { position: absolute; background: rgba(0,10,20,.55); border: 1px solid rgba(255,255,255,.15); border-radius: 10px; padding: 10px 14px; text-shadow: 0 1px 2px #000; }
   #ride { left: 16px; bottom: 16px; display: grid; grid-template-columns: repeat(4, auto); gap: 4px 22px; }
@@ -612,7 +615,7 @@ const ringMat = new THREE.MeshBasicMaterial({ color: 0x33bbff });
 let enemies = [], orbs = [], rings = [];
 
 function spawnDrone() {
-  const s = player.s + 110 + Math.random() * 120, lat = (Math.random() * 2 - 1) * (ROAD_HALF + 6);
+  const s = player.s + 70 + Math.random() * 90, lat = (Math.random() * 2 - 1) * (ROAD_HALF + 6);
   const t = track(s, lat);
   const g = new THREE.Group();
   const body = new THREE.Mesh(droneGeo, droneMat.clone()); g.add(body);
@@ -621,8 +624,9 @@ function spawnDrone() {
     const rotor = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.05, 0.18), darkMat); rotor.position.set(sx * 1.2, 0.7, 0); g.add(rotor);
   }
   g.position.copy(t.pos).add(new THREE.Vector3(0, 4 + Math.random() * 5, 0));
+  g.scale.setScalar(1.6);
   scene.add(g);
-  enemies.push({ type: 'drone', mesh: g, body, hp: 3, r: 1.4, s, base: g.position.clone(), phase: Math.random() * 6, cool: 1.5 + Math.random() * 2 });
+  enemies.push({ type: 'drone', mesh: g, body, hp: 3, r: 2.2, s, base: g.position.clone(), phase: Math.random() * 6, cool: 3 + Math.random() * 2 });
 }
 function spawnHunter() {
   const s = player.s - 70 - Math.random() * 30, lat = (Math.random() * 2 - 1) * (ROAD_HALF - 1.5);
@@ -724,7 +728,7 @@ function currentCadence() {
 // ---------------------------------------------------------------------------
 const CONTROLS = `
   <div>Move</div><div>Pedal. With no bike, hold <kbd>W</kbd>.</div>
-  <div>Aim</div><div>Move the mouse. The white cross in the middle is where you shoot.</div>
+  <div>Aim</div><div>Move the mouse to put the cross on a target. The cross turns yellow when you are on one, red when you hit.</div>
   <div>Shoot</div><div>Hold the left mouse button. Let go now and then, or the blaster overheats.</div>
   <div>Dodge</div><div><kbd>A</kbd> and <kbd>D</kbd> move you left and right across the road.</div>
   <div>Pause</div><div><kbd>Esc</kbd></div>`;
@@ -739,7 +743,7 @@ function updateHint() {
   let text = '';
   if (!tut.moved) text = trainer.connected ? 'Pedal to move' : 'Hold <kbd>W</kbd> to pedal';
   else if (!tut.shot) text = pad ? 'Aim with the mouse or right stick · hold the left mouse button or right trigger to shoot'
-    : locked ? 'Move the mouse to aim · hold the left mouse button to shoot'
+    : locked ? 'Put the cross on a drone (it turns yellow) · hold the left mouse button to shoot'
     : 'Click the game once, then move the mouse to aim and hold the left button to shoot';
   else if (!tut.dodged) text = pad ? '<kbd>A</kbd> / <kbd>D</kbd> or the left stick to move across the road' : '<kbd>A</kbd> / <kbd>D</kbd> to move across the road';
   else tut.done = true;
@@ -841,19 +845,33 @@ function raySphere(r, center, radius) {
   const d2 = tmpV.lengthSq() - tc * tc; if (d2 > radius * radius) return Infinity;
   return tc - Math.sqrt(radius * radius - d2);
 }
-function shoot(overdrive) {
+// What the crosshair is on. Aim help: a target counts as hit when the shot passes within AIM_HELP of its
+// distance (about 2.3 degrees), so far-away targets are not pixel-sized. Nearest target along the shot wins.
+const AIM_HELP = 0.04;
+function aimTarget() {
   camera.getWorldPosition(ray.origin); camera.getWorldDirection(ray.direction);
   let best = Infinity, target = null;
-  for (const e of enemies) { const d = raySphere(ray, e.mesh.position, e.r); if (d < best) { best = d; target = e; } }
-  for (const o of orbs) { const d = raySphere(ray, o.mesh.position, 0.8); if (d < best) { best = d; target = o; } }
+  const consider = (x, r) => {
+    const dist = x.mesh.position.distanceTo(ray.origin);
+    if (dist > 400) return;
+    const d = raySphere(ray, x.mesh.position, Math.max(r, dist * AIM_HELP));
+    if (d < best) { best = d; target = x; }
+  };
+  for (const e of enemies) consider(e, e.r);
+  for (const o of orbs) consider(o, 0.8);
+  return target;
+}
+function shoot(overdrive) {
+  const target = aimTarget();
+  const best = target ? target.mesh.position.distanceTo(ray.origin) : Infinity;
   const muzzle = muzzleFlash.getWorldPosition(new THREE.Vector3());
-  const end = ray.at(Math.min(best, 400), new THREE.Vector3());
+  const end = target ? target.mesh.position.clone() : ray.at(400, new THREE.Vector3());
   addTracer(muzzle, end);
   muzzleFlash.visible = true; setTimeout(() => muzzleFlash.visible = false, 40);
   gun.position.z = -0.5; sfx.shoot(); tut.shot = true;
   if (!overdrive) { player.heat += 7; if (player.heat >= 100) { player.heat = 100; player.overheated = true; } }
-  if (!target || best > 400) return;
-  const ch = $('crosshair'); ch.classList.add('hit'); setTimeout(() => ch.classList.remove('hit'), 80);
+  if (!target) return;
+  const ch = $('crosshair'); ch.classList.add('hit'); setTimeout(() => ch.classList.remove('hit'), 140);
   if (target.isOrb) { target.dead = true; explode(target.mesh.position, 0xff7744, 1); score += 5; return; }
   target.hp--; sfx.hit();
   const mat = target.type === 'drone' ? target.body.material : target.mesh.material;
@@ -969,7 +987,7 @@ function update(dt) {
   for (const o of orbs) {
     o.mesh.position.addScaledVector(o.vel, dt); o.life -= dt;
     tmpV2.copy(camera.position); tmpV2.y -= 0.5;            // rider's body centre
-    if (o.mesh.position.distanceTo(tmpV2) < 1.1) { o.dead = true; damage(12); if (!playing) return; }
+    if (o.mesh.position.distanceTo(tmpV2) < 1.1) { o.dead = true; damage(8); if (!playing) return; }
     if (o.life <= 0) o.dead = true;
   }
   // Shield rings
@@ -998,6 +1016,7 @@ function update(dt) {
   $('scoreVal').textContent = totalScore();
   $('waveVal').textContent = wave;
   $('overdrive').style.display = overdrive ? 'block' : 'none';
+  $('crosshair').classList.toggle('on', !!aimTarget());
   updateHint();
 }
 
@@ -1034,7 +1053,7 @@ function frame() {
 frame();
 
 // Exposed for testing in the browser console
-window.__game = { player, trainer, startGame, update, spawnDrone, spawnHunter, get enemies() { return enemies; }, get score() { return totalScore(); }, get playing() { return playing; }, get paused() { return paused; }, rideReport, track, L, renderer, scene, camera };
+window.__game = { player, trainer, startGame, update, spawnDrone, spawnHunter, get enemies() { return enemies; }, get score() { return totalScore(); }, get playing() { return playing; }, get paused() { return paused; }, rideReport, track, L, aimTarget, setAim(y, p) { yaw = y; pitch = p; }, renderer, scene, camera };
 </script>
 </body>
 </html>
