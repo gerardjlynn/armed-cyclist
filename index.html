@@ -47,7 +47,7 @@
   button:disabled { opacity: .5; cursor: default; }
   .settings { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 18px 0 8px; }
   .settings label { font-size: 12px; opacity: .8; display: block; }
-  .settings input { width: 100%; font: inherit; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: var(--hud); margin-top: 4px; }
+  .settings input, .settings select { width: 100%; font: inherit; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: var(--hud); margin-top: 4px; }
   .help { font-size: 13px; line-height: 1.55; opacity: .8; margin-top: 14px; }
   kbd { background: rgba(255,255,255,.15); padding: 1px 6px; border-radius: 4px; font-family: inherit; font-size: 12px; }
   .controls { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 16px 0 4px; font-size: 14px; line-height: 1.4; text-align: left; }
@@ -101,7 +101,7 @@
 <div id="startScreen" class="screen">
   <div class="card">
     <h1>ARMED <span>CYCLIST</span></h1>
-    <p class="sub">Chinatown, the bridge, the Lower East Side. Your legs drive the bike. Your mouse aims the blaster. Hills are real.</p>
+    <p class="sub" id="tagline"></p>
     <button id="connectBtn" class="primary">Connect Wahoo Kickr</button>
     <button id="keyboardBtn" class="secondary">Play with keyboard</button>
     <div id="connMsg"></div>
@@ -109,6 +109,7 @@
       <div><label>Your weight (kg)<input id="setWeight" type="number" min="30" max="200" value="75"></label></div>
       <div><label>FTP (watts)<input id="setFtp" type="number" min="50" max="600" value="200"></label></div>
       <div><label>Hill feel (%)<input id="setDiff" type="number" min="0" max="100" value="50"></label></div>
+      <div style="grid-column: span 3"><label>Scene (changing it reloads the page)<select id="setScene"><option value="city">Chinatown and the Lower East Side, evening</option><option value="hills">Country hills, daytime</option></select></label></div>
     </div>
     <button id="startBtn" class="primary" style="display:none">Start riding</button>
     <div class="controls"></div>
@@ -152,10 +153,14 @@ import * as THREE from 'three';
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
-const settings = { weight: 75, ftp: 200, diff: 50 };
+const settings = { weight: 75, ftp: 200, diff: 50, scene: 'city' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('armedCyclist') || '{}')); } catch {}
 const $ = id => document.getElementById(id);
-$('setWeight').value = settings.weight; $('setFtp').value = settings.ftp; $('setDiff').value = settings.diff;
+if (settings.scene !== 'hills') settings.scene = 'city';
+$('setWeight').value = settings.weight; $('setFtp').value = settings.ftp; $('setDiff').value = settings.diff; $('setScene').value = settings.scene;
+$('tagline').textContent = (settings.scene === 'hills' ? 'Rolling country hills.' : 'Chinatown, the bridge, the Lower East Side.') + ' Your legs drive the bike. Your mouse aims the blaster. Hills are real.';
+// The scene is built when the page loads, so choosing another one saves the choice and reloads
+$('setScene').addEventListener('change', () => { readSettings(); settings.scene = $('setScene').value; localStorage.setItem('armedCyclist', JSON.stringify(settings)); location.reload(); });
 function readSettings() {
   settings.weight = clamp(+$('setWeight').value || 75, 30, 200);
   settings.ftp = clamp(+$('setFtp').value || 200, 50, 600);
@@ -352,19 +357,28 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-// Early evening: a deep blue sky going warm at the horizon, and haze of the same warm colour
+// Early evening: a deep blue sky going warm at the horizon, and haze of the same warm colour.
+// The sky is a dome that follows the camera, coloured by height, so the horizon stays put when you look up or down.
 const SKY = new THREE.Color(0xd9a08a);
-{
-  const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256;
-  const c = cv.getContext('2d'), g = c.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, '#1c2a5e'); g.addColorStop(0.3, '#5a6aa8'); g.addColorStop(0.5, '#d9a08a'); g.addColorStop(1, '#d9a08a');
-  c.fillStyle = g; c.fillRect(0, 0, 4, 256);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; scene.background = tex;
-}
+scene.background = SKY;
+const skyDome = (() => {
+  const g = new THREE.SphereGeometry(3000, 32, 24), pos = g.attributes.position, colors = new Float32Array(pos.count * 3);
+  const stops = [[0, new THREE.Color(0xd9a08a)], [0.06, new THREE.Color(0xd9a08a)], [0.4, new THREE.Color(0x5a6aa8)], [1, new THREE.Color(0x1c2a5e)]], c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const h = clamp(pos.getY(i) / 3000, 0, 1);
+    let k = 1; while (k < stops.length - 1 && h > stops[k][0]) k++;
+    c.lerpColors(stops[k - 1][1], stops[k][1], clamp((h - stops[k - 1][0]) / (stops[k][0] - stops[k - 1][0]), 0, 1));
+    colors.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const dome = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  dome.renderOrder = -1; dome.frustumCulled = false; scene.add(dome); return dome;
+})();
 scene.fog = new THREE.Fog(SKY, 160, 1500);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 4000);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 4000);
 scene.add(camera);
-scene.add(new THREE.HemisphereLight(0xc9d2ff, 0x5a4a40, 1.25));
+const hemi = new THREE.HemisphereLight(0xc9d2ff, 0x5a4a40, 1.25);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc79a, 1.3);
 sun.position.set(-500, 260, 200);
 scene.add(sun);
@@ -374,8 +388,8 @@ addEventListener('resize', () => {
 });
 
 // ---------------------------------------------------------------------------
-// World: a loop of streets through Chinatown and the Lower East Side, with a bridge.
-// Everything is generated here (no image files). The same seed gives the same city every time.
+// World. Two scenes share one kind of road: a closed curve, sampled every metre or so, that everything
+// else reads through track(). `settings.scene` picks which scene is built when the page loads.
 // ---------------------------------------------------------------------------
 let seed = 20261219;
 function rnd() {
@@ -386,67 +400,43 @@ function rnd() {
 }
 const pick = a => a[Math.floor(rnd() * a.length)];
 
-// Street corners of the loop in metres (x east, z south). Leg i runs from corner i to corner i + 1.
-const CORNERS = [[0, 0], [700, 0], [700, 300], [1500, 300], [1500, 750], [500, 750], [500, 450], [-100, 400]];
-const TURN = 22;                                       // corner radius
-const ctrl = [];
-for (let i = 0; i < CORNERS.length; i++) {
-  const n = CORNERS.length;
-  const a = new THREE.Vector2(...CORNERS[i]), b = new THREE.Vector2(...CORNERS[(i + 1) % n]), c = new THREE.Vector2(...CORNERS[(i + 2) % n]);
-  const d = b.clone().sub(a), len = d.length(); d.normalize();
-  const d2 = c.clone().sub(b).normalize();
-  const steps = Math.max(1, Math.round((len - 2 * TURN) / 45));
-  for (let k = 0; k <= steps; k++) {                   // the straight part of the leg
-    const t = TURN + (len - 2 * TURN) * k / steps;
-    ctrl.push(new THREE.Vector3(a.x + d.x * t, 0, a.y + d.y * t));
-  }
-  ctrl.push(new THREE.Vector3(b.x + (d2.x - d.x) * TURN * 0.293, 0, b.y + (d2.y - d.y) * TURN * 0.293));   // middle of the rounded corner
-}
-const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
-curve.arcLengthDivisions = 20000;   // fine length table, so the road samples below are evenly spaced
-const M = 4000;
-const pts = curve.getSpacedPoints(M); pts.pop();
-const L = curve.getLength(), STEP = L / M;
-
-// Distance along the loop of the road point nearest to a street corner
-function sOfCorner(k) {
-  let best = Infinity, bi = 0;
-  for (let i = 0; i < M; i++) { const d = (pts[i].x - CORNERS[k][0]) ** 2 + (pts[i].z - CORNERS[k][1]) ** 2; if (d < best) { best = d; bi = i; } }
-  return bi * STEP;
-}
-const bridgeA = sOfCorner(2) + 40, bridgeB = sOfCorner(3) - 40;     // the bridge is leg 2
-const hillA = sOfCorner(4) + 150, hillB = hillA + 500;              // a hill on the long Lower East Side street
-const chinatownEnd = bridgeA, chinatownStart = sOfCorner(7);        // Chinatown is legs 7, 0 and 1, up to the bridge
-function zone(s) {
-  s = ((s % L) + L) % L;
-  if (s > bridgeA && s < bridgeB) return 'bridge';
-  return (s <= chinatownEnd || s >= chinatownStart) ? 'chinatown' : 'les';
-}
+const M = 4000;               // road samples
+const ROAD_HALF = 6;          // the part you ride on
+const CURB = 7.6;             // city: parked cars sit between ROAD_HALF and the curb
+const FRONT = 11.5;           // city: building fronts; the sidewalk runs from the curb to here
+let pts, L, STEP, roadY, roadGrade, tangents, rights;
+let zone = () => 'open', bridgeA = 0, bridgeB = 0, hillA = 0, chinatownStart = 0;
 const ZONE_NAMES = { chinatown: 'CHINATOWN', bridge: 'THE BRIDGE', les: 'LOWER EAST SIDE' };
 
-// Height of the road: gentle rises everywhere, a long climb over the bridge, a shorter hill later
-function hump(s, a, b, h) { return s <= a || s >= b ? 0 : h / 2 * (1 - Math.cos(2 * Math.PI * (s - a) / (b - a))); }
-function elev(s) {
-  return 6 + 3 * Math.sin(2 * Math.PI * 3 * s / L) + 1.5 * Math.sin(2 * Math.PI * 7 * s / L + 1)
-    + hump(s, bridgeA - 60, bridgeB + 60, 16) + hump(s, hillA, hillB, 7);
+// Step 1: lay the road's path through the control points (heights come next)
+function layRoad(ctrl) {
+  const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
+  curve.arcLengthDivisions = 20000;   // fine length table, so the road samples are evenly spaced
+  pts = curve.getSpacedPoints(M); pts.pop();
+  L = curve.getLength(); STEP = L / M;
 }
-let roadY = pts.map((p, i) => elev(i * STEP));
-for (let pass = 0; pass < 3; pass++) {               // smooth the road profile
-  const W = 30, out = new Array(M);
-  for (let i = 0; i < M; i++) { let s = 0; for (let k = -W; k <= W; k++) s += roadY[(i + k + M) % M]; out[i] = s / (2 * W + 1); }
-  roadY = out;
+// Step 2: give every sample a height (from its position p and its distance s), smooth it, work out the grade
+function setHeights(heightOf) {
+  roadY = pts.map((p, i) => heightOf(p, i * STEP));
+  for (let pass = 0; pass < 3; pass++) {
+    const W = 30, out = new Array(M);
+    for (let i = 0; i < M; i++) { let s = 0; for (let k = -W; k <= W; k++) s += roadY[(i + k + M) % M]; out[i] = s / (2 * W + 1); }
+    roadY = out;
+  }
+  roadGrade = new Array(M); tangents = []; rights = [];
+  for (let i = 0; i < M; i++) {
+    pts[i].y = roadY[i];
+    roadGrade[i] = (roadY[(i + 1) % M] - roadY[(i - 1 + M) % M]) / (2 * STEP);
+    const a = pts[(i - 1 + M) % M], b = pts[(i + 1) % M];
+    const t = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
+    tangents.push(t); rights.push(new THREE.Vector3(-t.z, 0, t.x));
+  }
+  for (let i = 0; i < M; i += 2) {      // spatial grid of road samples, for nearestRoad()
+    const k = `${Math.floor(pts[i].x / CELL)},${Math.floor(pts[i].z / CELL)}`;
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(i);
+  }
 }
-const roadGrade = new Array(M), tangents = [], rights = [];
-for (let i = 0; i < M; i++) {
-  pts[i].y = roadY[i];
-  roadGrade[i] = (roadY[(i + 1) % M] - roadY[(i - 1 + M) % M]) / (2 * STEP);
-  const a = pts[(i - 1 + M) % M], b = pts[(i + 1) % M];
-  const t = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
-  tangents.push(t); rights.push(new THREE.Vector3(-t.z, 0, t.x));
-}
-const ROAD_HALF = 6;          // the part you ride on
-const CURB = 7.6;             // parked cars sit between ROAD_HALF and the curb
-const FRONT = 11.5;           // building fronts; the sidewalk runs from the curb to here
 function track(s, lateral = 0, out = {}) {
   const f = ((s % L) + L) % L / STEP, i0 = Math.floor(f) % M, i1 = (i0 + 1) % M, t = f - Math.floor(f);
   out.pos = (out.pos || new THREE.Vector3()).lerpVectors(pts[i0], pts[i1], t);
@@ -458,14 +448,7 @@ function track(s, lateral = 0, out = {}) {
 }
 const _at = {};
 const at = (s, lat, dy = 0) => { const p = track(s, lat, _at).pos.clone(); p.y += dy; return p; };
-
-// Spatial grid of road samples, used to keep the far-off buildings off the streets.
 const CELL = 40, grid = new Map();
-for (let i = 0; i < M; i += 2) {
-  const k = `${Math.floor(pts[i].x / CELL)},${Math.floor(pts[i].z / CELL)}`;
-  if (!grid.has(k)) grid.set(k, []);
-  grid.get(k).push(i);
-}
 function nearestRoad(x, z) {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
   let best = Infinity, bi = -1;
@@ -476,352 +459,508 @@ function nearestRoad(x, z) {
   return { d: Math.sqrt(best), i: bi };
 }
 
-function canvasTex(w, h, draw) {
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  draw(cv.getContext('2d'), w, h);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-  return tex;
-}
-const quad = (arr, a, b, c, d) => arr.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z);
-function meshFrom(positions, material, uvs, colors) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  if (uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  if (colors) g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, material); scene.add(m); return m;
-}
+// Scene: Chinatown and the Lower East Side at early evening. Everything is generated (no image files).
+function buildCity() {
 
-// Ground and water
-{
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshBasicMaterial({ color: 0x2a2b31 }));
-  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.6; scene.add(ground);
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(730, 4400), new THREE.MeshBasicMaterial({ color: 0x35557d }));
-  water.rotation.x = -Math.PI / 2; water.position.set(1100, -0.3, -1462); scene.add(water);
-}
-
-// A strip that follows the road between two sideways offsets (the street, the sidewalks)
-function ribbon(lat0, lat1, dy, material, vPerMetre, dy1 = dy) {
-  const verts = [], uvs = [], idx = [];
-  for (let i = 0; i <= M; i++) {
-    const p = pts[i % M], r = rights[i % M];
-    verts.push(p.x + r.x * lat0, p.y + dy, p.z + r.z * lat0, p.x + r.x * lat1, p.y + dy1, p.z + r.z * lat1);
-    uvs.push(0, i * STEP * vPerMetre, 1, i * STEP * vPerMetre);
-    if (i < M) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  // Street corners of the loop in metres (x east, z south). Leg i runs from corner i to corner i + 1.
+  const CORNERS = [[0, 0], [700, 0], [700, 300], [1500, 300], [1500, 750], [500, 750], [500, 450], [-100, 400]];
+  const TURN = 34;                                       // how far before a corner the road starts to turn
+  const ctrl = [];
+  for (let i = 0; i < CORNERS.length; i++) {
+    const n = CORNERS.length;
+    const a = new THREE.Vector2(...CORNERS[i]), b = new THREE.Vector2(...CORNERS[(i + 1) % n]), c = new THREE.Vector2(...CORNERS[(i + 2) % n]);
+    const d = b.clone().sub(a), len = d.length(); d.normalize();
+    const d2 = c.clone().sub(b).normalize();
+    const steps = Math.max(1, Math.round((len - 2 * TURN) / 45));
+    for (let k = 0; k <= steps; k++) {                   // the straight part of the leg
+      const t = TURN + (len - 2 * TURN) * k / steps;
+      ctrl.push(new THREE.Vector3(a.x + d.x * t, 0, a.y + d.y * t));
+    }
+    ctrl.push(new THREE.Vector3(b.x + (d2.x - d.x) * TURN * 0.293, 0, b.y + (d2.y - d.y) * TURN * 0.293));   // middle of the rounded corner
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(idx); g.computeVertexNormals();
-  scene.add(new THREE.Mesh(g, material));
-}
-{
-  const street = canvasTex(128, 256, (c, w, h) => {
-    c.fillStyle = '#383b41'; c.fillRect(0, 0, w, h);
-    for (let i = 0; i < 1400; i++) { c.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${rnd() * 0.07})`; c.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 3); }
-    c.fillStyle = '#e8b92c'; c.fillRect(61, 0, 2, h); c.fillRect(65, 0, 2, h);                        // double yellow line
-    c.fillStyle = 'rgba(235,235,235,.6)'; c.fillRect(13, 0, 1.5, h); c.fillRect(113.5, 0, 1.5, h);     // parking lane lines
-    c.fillStyle = '#9a9ca0'; c.fillRect(0, 0, 2, h); c.fillRect(126, 0, 2, h);                         // curbs
-  });
-  street.wrapT = THREE.RepeatWrapping;
-  ribbon(-CURB, CURB, 0.04, new THREE.MeshBasicMaterial({ map: street, side: THREE.DoubleSide }), 1 / 12);
-  const walk = canvasTex(64, 64, (c, w, h) => {
-    c.fillStyle = '#8b8d92'; c.fillRect(0, 0, w, h);
-    for (let i = 0; i < 300; i++) { c.fillStyle = `rgba(0,0,0,${rnd() * 0.08})`; c.fillRect(rnd() * w, rnd() * h, 2, 2); }
-    c.fillStyle = 'rgba(0,0,0,.3)'; c.fillRect(0, 0, w, 1); c.fillRect(31, 0, 1, h);
-  });
-  walk.wrapT = THREE.RepeatWrapping;
-  const walkMat = new THREE.MeshBasicMaterial({ map: walk, side: THREE.DoubleSide });
-  ribbon(CURB, FRONT, 0.16, walkMat, 1 / 2); ribbon(-FRONT, -CURB, 0.16, walkMat, 1 / 2);
-  const curbMat = new THREE.MeshBasicMaterial({ color: 0x6f7176, side: THREE.DoubleSide });     // the face of the curb
-  ribbon(CURB, CURB, 0.0, curbMat, 1, 0.16); ribbon(-CURB, -CURB, 0.0, curbMat, 1, 0.16);
-}
+    layRoad(ctrl);
 
-// Buildings: tenement fronts drawn onto canvases, then every building's front added to one mesh per drawing
-const SHOPS = {
-  chinatown: [['茶', 'TEA'], ['麵', 'NOODLES'], ['餅', 'BAKERY'], ['藥', 'HERBS'], ['魚', 'FISH MARKET'], ['花', 'FLOWERS'], ['餃子', 'DUMPLINGS'],
-    ['金', 'JEWELRY'], ['菜', 'PRODUCE'], ['書', 'BOOKS'], ['點心', 'DIM SUM'], ['燒臘', 'ROAST MEATS']],
-  les: [['', 'DELI'], ['', 'BODEGA'], ['', 'PIZZA'], ['', 'TATTOO'], ['', 'RECORDS'], ['', 'BAR'], ['', 'VINTAGE'], ['', 'BAGELS'],
-    ['', 'LAUNDROMAT'], ['', 'GALLERY'], ['', 'BIKE SHOP'], ['', 'PICKLES'], ['', 'TAILOR'], ['', 'HARDWARE']],
-};
-const WALLS = {
-  chinatown: ['#8a3b2e', '#9c4a33', '#7a2f2a', '#b5593a', '#c9a77a', '#d8c9a3', '#a33d35', '#8f8478'],
-  les: ['#8a3b2e', '#7a2f2a', '#a8553c', '#c9a77a', '#6f7f8f', '#b9a4a0', '#d9cdb8', '#5d6b5e', '#93504a'],
-};
-const AWNINGS = ['#b3261e', '#1f6b3a', '#d19a1c', '#1d4f91', '#2b2b2f', '#8a1c4a'];
-const PX = 26, FW = 256, BW = FW / PX;        // pixels per metre; every building front is 256 px (9.85 m) wide
-function makeFacade(floors, zn) {
-  const H = 104 + floors * 80 + 26, wall = pick(WALLS[zn]);
-  const tex = canvasTex(FW, H, (c, w, h) => {
-    c.fillStyle = wall; c.fillRect(0, 0, w, h);
-    c.fillStyle = 'rgba(0,0,0,.10)'; for (let y = 0; y < h; y += 5) c.fillRect(0, y, w, 1);       // brick courses
-    c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(0, 0, 2, h); c.fillRect(w - 2, 0, 2, h);          // edges, so neighbours read as separate buildings
-    c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, w, 26);                                     // cornice
-    c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(0, 0, w, 5);
-    c.fillStyle = 'rgba(0,0,0,.4)'; for (let x = 6; x < w; x += 18) c.fillRect(x, 12, 7, 14);
-    const cols = 4, ww = 34, wh = 50, x0 = 24, gap = (w - 2 * x0 - ww) / (cols - 1);
-    for (let f = 0; f < floors; f++) {
-      const yTop = 26 + f * 80 + 16;
-      for (let k = 0; k < cols; k++) {
-        const x = x0 + k * gap;
-        c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(x - 3, yTop - 6, ww + 6, 6);            // lintel
-        const lit = rnd() < 0.42;
-        c.fillStyle = lit ? pick(['#ffd98a', '#ffc56b', '#ffe6b0', '#a9c8ff']) : pick(['#1a2233', '#222a3a', '#141a26']);
-        c.fillRect(x, yTop, ww, wh);
-        if (lit && rnd() < 0.5) { c.fillStyle = 'rgba(120,60,20,.35)'; c.fillRect(x, yTop, ww / 2.5, wh); }   // curtain
-        c.fillStyle = 'rgba(0,0,0,.55)'; c.fillRect(x, yTop + wh / 2 - 1, ww, 2); c.fillRect(x + ww / 2 - 1, yTop, 2, wh);
-        c.fillStyle = 'rgba(255,255,255,.3)'; c.fillRect(x - 3, yTop + wh, ww + 6, 4);            // sill
-        if (rnd() < 0.16) { c.fillStyle = '#b9bcc0'; c.fillRect(x + 5, yTop + wh - 15, ww - 10, 15); c.fillStyle = 'rgba(0,0,0,.3)'; for (let y = 2; y < 14; y += 3) c.fillRect(x + 7, yTop + wh - 15 + y, ww - 14, 1); }
+  // Distance along the loop of the road point nearest to a street corner
+  function sOfCorner(k) {
+    let best = Infinity, bi = 0;
+    for (let i = 0; i < M; i++) { const d = (pts[i].x - CORNERS[k][0]) ** 2 + (pts[i].z - CORNERS[k][1]) ** 2; if (d < best) { best = d; bi = i; } }
+    return bi * STEP;
+  }
+  bridgeA = sOfCorner(2) + 40; bridgeB = sOfCorner(3) - 40;     // the bridge is leg 2
+  hillA = sOfCorner(4) + 150; const hillB = hillA + 500;              // a hill on the long Lower East Side street
+  const chinatownEnd = bridgeA; chinatownStart = sOfCorner(7);        // Chinatown is legs 7, 0 and 1, up to the bridge
+  zone = s => {
+    s = ((s % L) + L) % L;
+    if (s > bridgeA && s < bridgeB) return 'bridge';
+    return (s <= chinatownEnd || s >= chinatownStart) ? 'chinatown' : 'les';
+  };
+
+  // Height of the road: gentle rises everywhere, a long climb over the bridge, a shorter hill later
+  function hump(s, a, b, h) { return s <= a || s >= b ? 0 : h / 2 * (1 - Math.cos(2 * Math.PI * (s - a) / (b - a))); }
+  function elev(s) {
+    return 6 + 3 * Math.sin(2 * Math.PI * 3 * s / L) + 1.5 * Math.sin(2 * Math.PI * 7 * s / L + 1)
+      + hump(s, bridgeA - 60, bridgeB + 60, 16) + hump(s, hillA, hillB, 7);
+  }
+  setHeights((p, s) => elev(s));
+
+  function canvasTex(w, h, draw) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    draw(cv.getContext('2d'), w, h);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    return tex;
+  }
+  const quad = (arr, a, b, c, d) => arr.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z);
+  function meshFrom(positions, material, uvs, colors) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    if (uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    if (colors) g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, material); scene.add(m); return m;
+  }
+
+  // Ground and water
+  {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshBasicMaterial({ color: 0x2a2b31 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -3; scene.add(ground);
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(730, 4400), new THREE.MeshBasicMaterial({ color: 0x35557d }));
+    water.rotation.x = -Math.PI / 2; water.position.set(1100, -0.3, -1480); scene.add(water);   // x 735 to 1465, up to z 720
+  }
+
+  // A strip that follows the road between two sideways offsets (the street, the sidewalks)
+  function ribbon(lat0, lat1, dy, material, vPerMetre, dy1 = dy) {
+    const verts = [], uvs = [], idx = [];
+    for (let i = 0; i <= M; i++) {
+      const p = pts[i % M], r = rights[i % M];
+      verts.push(p.x + r.x * lat0, p.y + dy, p.z + r.z * lat0, p.x + r.x * lat1, p.y + dy1, p.z + r.z * lat1);
+      uvs.push(0, i * STEP * vPerMetre, 1, i * STEP * vPerMetre);
+      if (i < M) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g, material));
+  }
+  {
+    const street = canvasTex(128, 256, (c, w, h) => {
+      c.fillStyle = '#383b41'; c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 1400; i++) { c.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${rnd() * 0.07})`; c.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 3); }
+      c.fillStyle = '#e8b92c'; c.fillRect(61, 0, 2, h); c.fillRect(65, 0, 2, h);                        // double yellow line
+      c.fillStyle = 'rgba(235,235,235,.6)'; c.fillRect(13, 0, 1.5, h); c.fillRect(113.5, 0, 1.5, h);     // parking lane lines
+      c.fillStyle = '#9a9ca0'; c.fillRect(0, 0, 2, h); c.fillRect(126, 0, 2, h);                         // curbs
+    });
+    street.wrapT = THREE.RepeatWrapping;
+    ribbon(-CURB, CURB, 0.04, new THREE.MeshBasicMaterial({ map: street, side: THREE.DoubleSide }), 1 / 12);
+    const walk = canvasTex(64, 64, (c, w, h) => {
+      c.fillStyle = '#8b8d92'; c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 300; i++) { c.fillStyle = `rgba(0,0,0,${rnd() * 0.08})`; c.fillRect(rnd() * w, rnd() * h, 2, 2); }
+      c.fillStyle = 'rgba(0,0,0,.3)'; c.fillRect(0, 0, w, 1); c.fillRect(31, 0, 1, h);
+    });
+    walk.wrapT = THREE.RepeatWrapping;
+    const walkMat = new THREE.MeshBasicMaterial({ map: walk, side: THREE.DoubleSide });
+    ribbon(CURB, FRONT, 0.16, walkMat, 1 / 2); ribbon(-FRONT, -CURB, 0.16, walkMat, 1 / 2);
+    const curbMat = new THREE.MeshBasicMaterial({ color: 0x6f7176, side: THREE.DoubleSide });     // the face of the curb
+    ribbon(CURB, CURB, 0.0, curbMat, 1, 0.16); ribbon(-CURB, -CURB, 0.0, curbMat, 1, 0.16);
+  }
+
+  // Buildings: tenement fronts drawn onto canvases, then every building's front added to one mesh per drawing
+  const SHOPS = {
+    chinatown: [['茶', 'TEA'], ['麵', 'NOODLES'], ['餅', 'BAKERY'], ['藥', 'HERBS'], ['魚', 'FISH MARKET'], ['花', 'FLOWERS'], ['餃子', 'DUMPLINGS'],
+      ['金', 'JEWELRY'], ['菜', 'PRODUCE'], ['書', 'BOOKS'], ['點心', 'DIM SUM'], ['燒臘', 'ROAST MEATS']],
+    les: [['', 'DELI'], ['', 'BODEGA'], ['', 'PIZZA'], ['', 'TATTOO'], ['', 'RECORDS'], ['', 'BAR'], ['', 'VINTAGE'], ['', 'BAGELS'],
+      ['', 'LAUNDROMAT'], ['', 'GALLERY'], ['', 'BIKE SHOP'], ['', 'PICKLES'], ['', 'TAILOR'], ['', 'HARDWARE']],
+  };
+  const WALLS = {
+    chinatown: ['#8a3b2e', '#9c4a33', '#7a2f2a', '#b5593a', '#c9a77a', '#d8c9a3', '#a33d35', '#8f8478'],
+    les: ['#8a3b2e', '#7a2f2a', '#a8553c', '#c9a77a', '#6f7f8f', '#b9a4a0', '#d9cdb8', '#5d6b5e', '#93504a'],
+  };
+  const AWNINGS = ['#b3261e', '#1f6b3a', '#d19a1c', '#1d4f91', '#2b2b2f', '#8a1c4a'];
+  const PX = 26, FW = 256, BW = FW / PX;        // pixels per metre; every building front is 256 px (9.85 m) wide
+  function makeFacade(floors, zn) {
+    const H = 104 + floors * 80 + 26, wall = pick(WALLS[zn]);
+    const tex = canvasTex(FW, H, (c, w, h) => {
+      c.fillStyle = wall; c.fillRect(0, 0, w, h);
+      c.fillStyle = 'rgba(0,0,0,.10)'; for (let y = 0; y < h; y += 5) c.fillRect(0, y, w, 1);       // brick courses
+      c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(0, 0, 2, h); c.fillRect(w - 2, 0, 2, h);          // edges, so neighbours read as separate buildings
+      c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, w, 26);                                     // cornice
+      c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(0, 0, w, 5);
+      c.fillStyle = 'rgba(0,0,0,.4)'; for (let x = 6; x < w; x += 18) c.fillRect(x, 12, 7, 14);
+      const cols = 4, ww = 34, wh = 50, x0 = 24, gap = (w - 2 * x0 - ww) / (cols - 1);
+      for (let f = 0; f < floors; f++) {
+        const yTop = 26 + f * 80 + 16;
+        for (let k = 0; k < cols; k++) {
+          const x = x0 + k * gap;
+          c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(x - 3, yTop - 6, ww + 6, 6);            // lintel
+          const lit = rnd() < 0.42;
+          c.fillStyle = lit ? pick(['#ffd98a', '#ffc56b', '#ffe6b0', '#a9c8ff']) : pick(['#1a2233', '#222a3a', '#141a26']);
+          c.fillRect(x, yTop, ww, wh);
+          if (lit && rnd() < 0.5) { c.fillStyle = 'rgba(120,60,20,.35)'; c.fillRect(x, yTop, ww / 2.5, wh); }   // curtain
+          c.fillStyle = 'rgba(0,0,0,.55)'; c.fillRect(x, yTop + wh / 2 - 1, ww, 2); c.fillRect(x + ww / 2 - 1, yTop, 2, wh);
+          c.fillStyle = 'rgba(255,255,255,.3)'; c.fillRect(x - 3, yTop + wh, ww + 6, 4);            // sill
+          if (rnd() < 0.16) { c.fillStyle = '#b9bcc0'; c.fillRect(x + 5, yTop + wh - 15, ww - 10, 15); c.fillStyle = 'rgba(0,0,0,.3)'; for (let y = 2; y < 14; y += 3) c.fillRect(x + 7, yTop + wh - 15 + y, ww - 14, 1); }
+        }
       }
-    }
-    // fire escape across the two middle windows
-    const fx0 = x0 + gap - 9, fx1 = x0 + 2 * gap + ww + 9;
-    c.fillStyle = 'rgba(12,12,14,.92)'; c.strokeStyle = 'rgba(12,12,14,.92)';
-    for (let f = 0; f < floors; f++) {
-      const y = 26 + f * 80 + 16 + wh + 7;
-      c.fillRect(fx0, y, fx1 - fx0, 3); c.fillRect(fx0, y - 22, fx1 - fx0, 2);
-      for (let x = fx0; x <= fx1; x += 6) c.fillRect(x, y - 22, 1, 22);
-      c.lineWidth = 3; c.beginPath();
-      if (f < floors - 1) { c.moveTo(fx0 + 14, y); c.lineTo(fx1 - 14, y + 58); } else { c.moveTo(fx1 - 20, y); c.lineTo(fx1 - 20, y + 38); }
-      c.stroke();
-    }
-    // the shop on the ground floor
-    const y0 = h - 104, shop = pick(SHOPS[zn]), awn = pick(AWNINGS), shut = zn === 'les' ? rnd() < 0.22 : rnd() < 0.08;
-    c.fillStyle = '#1b1b1f'; c.fillRect(0, y0, w, 104);
-    if (shut) {                                                                                   // roll-down gate with a tag on it
-      c.fillStyle = '#7d8187'; c.fillRect(8, y0 + 32, w - 16, 64);
-      c.fillStyle = 'rgba(0,0,0,.28)'; for (let y = y0 + 34; y < h - 8; y += 4) c.fillRect(8, y, w - 16, 1);
-      c.lineWidth = 5; c.lineCap = 'round';
-      for (let t = 0; t < 2; t++) {
-        c.strokeStyle = pick(['#ff3fa0', '#35e0ff', '#ffe23a', '#7dff5a', '#ffffff', '#ff7a1a']);
-        c.beginPath(); let x = 30 + rnd() * 60, y = y0 + 50 + rnd() * 30; c.moveTo(x, y);
-        for (let k = 0; k < 4; k++) { c.quadraticCurveTo(x + 15 + rnd() * 20, y - 30 + rnd() * 50, x + 35, y - 8 + rnd() * 16); x += 35; }
+      // fire escape across the two middle windows
+      const fx0 = x0 + gap - 9, fx1 = x0 + 2 * gap + ww + 9;
+      c.fillStyle = 'rgba(12,12,14,.92)'; c.strokeStyle = 'rgba(12,12,14,.92)';
+      for (let f = 0; f < floors; f++) {
+        const y = 26 + f * 80 + 16 + wh + 7;
+        c.fillRect(fx0, y, fx1 - fx0, 3); c.fillRect(fx0, y - 22, fx1 - fx0, 2);
+        for (let x = fx0; x <= fx1; x += 6) c.fillRect(x, y - 22, 1, 22);
+        c.lineWidth = 3; c.beginPath();
+        if (f < floors - 1) { c.moveTo(fx0 + 14, y); c.lineTo(fx1 - 14, y + 58); } else { c.moveTo(fx1 - 20, y); c.lineTo(fx1 - 20, y + 38); }
         c.stroke();
       }
-    } else {
-      const glow = c.createLinearGradient(0, y0 + 30, 0, h - 8), warm = rnd() < 0.7;
-      glow.addColorStop(0, warm ? '#ffd98a' : '#e9f2ff'); glow.addColorStop(1, warm ? '#b06a2a' : '#8fa3bf');
-      c.fillStyle = glow; c.fillRect(8, y0 + 32, w - 16, 64);
-      c.fillStyle = 'rgba(0,0,0,.35)'; for (let k = 0; k < 14; k++) c.fillRect(14 + rnd() * (w - 60), y0 + 62 + rnd() * 22, 8 + rnd() * 18, 12);   // things in the window
-      c.fillStyle = '#1b1b1f'; for (const x of [8, 88, 168, w - 12]) c.fillRect(x, y0 + 32, 4, 64);
-      c.fillStyle = '#2a211c'; c.fillRect(176, y0 + 36, 48, 60); c.fillStyle = 'rgba(255,220,150,.5)'; c.fillRect(182, y0 + 42, 36, 30);         // door
-      if (rnd() < 0.5) { c.font = 'bold 13px sans-serif'; c.textAlign = 'left'; c.fillStyle = pick(['#ff4a6a', '#4affc0', '#ffe14a']); c.fillText('OPEN', 20, y0 + 52); }
-    }
-    c.fillStyle = awn; c.fillRect(4, y0 + 2, w - 8, 30);                                          // awning with the shop's name
-    c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(4, y0 + 28, w - 8, 4);
-    c.fillStyle = awn === '#d19a1c' ? '#3a1408' : '#fff3d0'; c.textBaseline = 'middle';
-    if (shop[0]) { c.font = 'bold 22px sans-serif'; c.textAlign = 'left'; c.fillText(shop[0], 12, y0 + 16); c.font = 'bold 15px sans-serif'; c.textAlign = 'right'; c.fillText(shop[1], w - 12, y0 + 17); }
-    else { c.font = 'bold 19px sans-serif'; c.textAlign = 'center'; c.fillText(shop[1], w / 2, y0 + 17); }
-    c.fillStyle = '#3a3b40'; c.fillRect(0, h - 8, w, 8);
-  });
-  return { tex, height: H / PX, wall: new THREE.Color(wall), front: [], uv: [] };
-}
-const facades = { chinatown: [], les: [] };
-for (const zn of ['chinatown', 'les']) for (const floors of [4, 5, 5, 6, 4, 5, 6, 6, 5]) facades[zn].push(makeFacade(floors, zn));
-
-const lots = [];                 // one entry per building, used below for signs
-{
-  const DEPTH = 14, wallPos = [], wallCol = [], roof = new THREE.Color(0x1d1d22), col = new THREE.Color();
-  const pushCol = (c, n) => { for (let i = 0; i < n; i++) wallCol.push(c.r, c.g, c.b); };
-  const count = Math.round(L / BW), w = L / count;
-  for (const side of [-1, 1]) for (let k = 0; k < count; k++) {
-    const s0 = k * w, s1 = s0 + w, mid = s0 + w / 2;
-    if (s1 > bridgeA && s0 < bridgeB) continue;
-    const zn = zone(mid), type = pick(facades[zn]);
-    const base = track(mid, 0, _at).pos.y + 0.16, top = base + type.height;
-    const A = at(s0, side * FRONT), B = at(s1, side * FRONT), C = at(s0, side * (FRONT + DEPTH)), D = at(s1, side * (FRONT + DEPTH));
-    const lo = p => new THREE.Vector3(p.x, -1, p.z), mdl = p => new THREE.Vector3(p.x, base, p.z), hi = p => new THREE.Vector3(p.x, top, p.z);
-    // the front, read left to right from the street
-    const [Lp, Rp] = side > 0 ? [B, A] : [A, B];
-    quad(type.front, mdl(Lp), mdl(Rp), hi(Rp), hi(Lp)); type.uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
-    // plain walls: under the front, both sides, the back, the roof
-    col.copy(type.wall).multiplyScalar(0.55);
-    quad(wallPos, lo(A), lo(B), mdl(B), mdl(A)); pushCol(col, 6);
-    quad(wallPos, lo(A), lo(C), hi(C), hi(A)); pushCol(col, 6);
-    quad(wallPos, lo(B), lo(D), hi(D), hi(B)); pushCol(col, 6);
-    quad(wallPos, lo(C), lo(D), hi(D), hi(C)); pushCol(col, 6);
-    quad(wallPos, hi(A), hi(B), hi(D), hi(C)); pushCol(roof, 6);
-    lots.push({ mid, side, base, zn, height: type.height });
-  }
-  for (const zn of ['chinatown', 'les']) for (const t of facades[zn]) if (t.front.length)
-    meshFrom(t.front, new THREE.MeshBasicMaterial({ map: t.tex, color: 0xe9e0e4, side: THREE.DoubleSide }), t.uv);
-  meshFrom(wallPos, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }), null, wallCol);
-}
-
-// Everything that repeats (signs, lanterns, cars, lamps, trees, skyline) is drawn as instances
-function instances(geometry, material, list) {
-  if (!list.length) return null;
-  const mesh = new THREE.InstancedMesh(geometry, material, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  list.forEach((it, i) => {
-    q.setFromEuler(e.set(0, it.ry || 0, 0));
-    m.compose(it.pos, q, it.scale || new THREE.Vector3(1, 1, 1)); mesh.setMatrixAt(i, m);
-    if (it.color) mesh.setColorAt(i, it.color);
-  });
-  mesh.frustumCulled = false; scene.add(mesh); return mesh;
-}
-const heading = t => Math.atan2(t.x, t.z);
-
-// Signs that stick out over the sidewalk
-{
-  const WORDS = ['海鮮酒家', '茶樓', '麵家', '餅店', '藥房', '金舖', '書局', '點心', 'BAR', 'DELI', 'PIZZA', 'TATTOO'];
-  const COLORS = [['#b3261e', '#ffe9a8'], ['#f2c230', '#7a1010'], ['#1f6b3a', '#fff3d0'], ['#ffffff', '#b3261e'], ['#1d2a6b', '#ffe14a'], ['#111114', '#ff4a8a'], ['#111114', '#4affd0']];
-  const geo = new THREE.BoxGeometry(1.25, 4.2, 0.16);
-  const byWord = WORDS.map(word => {
-    const [bg, fg] = /[A-Z]/.test(word) ? pick(COLORS.slice(4)) : pick(COLORS.slice(0, 5));
-    const tex = canvasTex(64, 216, (c, w, h) => {
-      c.fillStyle = bg; c.fillRect(0, 0, w, h); c.strokeStyle = fg; c.lineWidth = 3; c.strokeRect(3, 3, w - 6, h - 6);
-      c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
-      const chars = [...word], size = Math.min(44, (h - 20) / chars.length - 4); c.font = `bold ${size}px sans-serif`;
-      chars.forEach((ch, i) => c.fillText(ch, w / 2, 12 + (h - 24) * (i + 0.5) / chars.length));
+      // the shop on the ground floor
+      const y0 = h - 104, shop = pick(SHOPS[zn]), awn = pick(AWNINGS), shut = zn === 'les' ? rnd() < 0.22 : rnd() < 0.08;
+      c.fillStyle = '#1b1b1f'; c.fillRect(0, y0, w, 104);
+      if (shut) {                                                                                   // roll-down gate with a tag on it
+        c.fillStyle = '#7d8187'; c.fillRect(8, y0 + 32, w - 16, 64);
+        c.fillStyle = 'rgba(0,0,0,.28)'; for (let y = y0 + 34; y < h - 8; y += 4) c.fillRect(8, y, w - 16, 1);
+        c.lineWidth = 5; c.lineCap = 'round';
+        for (let t = 0; t < 2; t++) {
+          c.strokeStyle = pick(['#ff3fa0', '#35e0ff', '#ffe23a', '#7dff5a', '#ffffff', '#ff7a1a']);
+          c.beginPath(); let x = 30 + rnd() * 60, y = y0 + 50 + rnd() * 30; c.moveTo(x, y);
+          for (let k = 0; k < 4; k++) { c.quadraticCurveTo(x + 15 + rnd() * 20, y - 30 + rnd() * 50, x + 35, y - 8 + rnd() * 16); x += 35; }
+          c.stroke();
+        }
+      } else {
+        const glow = c.createLinearGradient(0, y0 + 30, 0, h - 8), warm = rnd() < 0.7;
+        glow.addColorStop(0, warm ? '#ffd98a' : '#e9f2ff'); glow.addColorStop(1, warm ? '#b06a2a' : '#8fa3bf');
+        c.fillStyle = glow; c.fillRect(8, y0 + 32, w - 16, 64);
+        c.fillStyle = 'rgba(0,0,0,.35)'; for (let k = 0; k < 14; k++) c.fillRect(14 + rnd() * (w - 60), y0 + 62 + rnd() * 22, 8 + rnd() * 18, 12);   // things in the window
+        c.fillStyle = '#1b1b1f'; for (const x of [8, 88, 168, w - 12]) c.fillRect(x, y0 + 32, 4, 64);
+        c.fillStyle = '#2a211c'; c.fillRect(176, y0 + 36, 48, 60); c.fillStyle = 'rgba(255,220,150,.5)'; c.fillRect(182, y0 + 42, 36, 30);         // door
+        if (rnd() < 0.5) { c.font = 'bold 13px sans-serif'; c.textAlign = 'left'; c.fillStyle = pick(['#ff4a6a', '#4affc0', '#ffe14a']); c.fillText('OPEN', 20, y0 + 52); }
+      }
+      c.fillStyle = awn; c.fillRect(4, y0 + 2, w - 8, 30);                                          // awning with the shop's name
+      c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(4, y0 + 28, w - 8, 4);
+      c.fillStyle = awn === '#d19a1c' ? '#3a1408' : '#fff3d0'; c.textBaseline = 'middle';
+      if (shop[0]) { c.font = 'bold 22px sans-serif'; c.textAlign = 'left'; c.fillText(shop[0], 12, y0 + 16); c.font = 'bold 15px sans-serif'; c.textAlign = 'right'; c.fillText(shop[1], w - 12, y0 + 17); }
+      else { c.font = 'bold 19px sans-serif'; c.textAlign = 'center'; c.fillText(shop[1], w / 2, y0 + 17); }
+      c.fillStyle = '#3a3b40'; c.fillRect(0, h - 8, w, 8);
     });
-    return { latin: /[A-Z]/.test(word), list: [], mat: new THREE.MeshBasicMaterial({ map: tex }) };
-  });
-  for (const lot of lots) {
-    if (rnd() > (lot.zn === 'chinatown' ? 0.6 : 0.25)) continue;
-    const pool = byWord.filter(b => lot.zn === 'chinatown' ? !b.latin || rnd() < 0.1 : b.latin || rnd() < 0.15);
-    if (!pool.length) continue;
-    const s = lot.mid + (rnd() - 0.5) * 6, t = track(s, lot.side * (FRONT - 0.8), _at);
-    pick(pool).list.push({ pos: new THREE.Vector3(t.pos.x, lot.base + 5.2 + rnd() * 5, t.pos.z), ry: heading(t.tan) });
+    return { tex, height: H / PX, wall: new THREE.Color(wall), front: [], uv: [] };
   }
-  for (const b of byWord) instances(geo, b.mat, b.list);
-}
+  const facades = { chinatown: [], les: [] };
+  for (const zn of ['chinatown', 'les']) for (const floors of [4, 5, 5, 6, 4, 5, 6, 6, 5]) facades[zn].push(makeFacade(floors, zn));
 
-// Chinatown: strings of red lanterns across the street, and a gate at the start
-{
-  const lanterns = [], line = [], red = new THREE.Color(0xff3b1f), gold = new THREE.Color(0xffc93a);
-  const strung = s => { const z = ((s % L) + L) % L; return z < chinatownEnd - 30 || z > chinatownStart + 30; };
-  for (let s = 12; s < L; s += 26) {
-    if (!strung(s)) continue;
-    let prev = null;
-    for (let k = -5; k <= 5; k++) {
-      const p = at(s, k * 2.1, 8.6 - 1.1 * (1 - (k / 5) ** 2));
-      if (prev) line.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
-      prev = p;
-      if (Math.abs(k) < 5) lanterns.push({ pos: new THREE.Vector3(p.x, p.y - 0.45, p.z), color: k === 0 ? gold : red, scale: new THREE.Vector3(1, 0.85, 1) });
+  const lots = [];                 // one entry per building, used below for signs
+  {
+    const DEPTH = 14, wallPos = [], wallCol = [], roof = new THREE.Color(0x1d1d22), col = new THREE.Color();
+    const pushCol = (c, n) => { for (let i = 0; i < n; i++) wallCol.push(c.r, c.g, c.b); };
+    const count = Math.round(L / BW), w = L / count;
+    for (const side of [-1, 1]) for (let k = 0; k < count; k++) {
+      const s0 = k * w, s1 = s0 + w, mid = s0 + w / 2;
+      if (s1 > bridgeA && s0 < bridgeB) continue;
+      const zn = zone(mid), type = pick(facades[zn]);
+      const base = track(mid, 0, _at).pos.y + 0.16, top = base + type.height;
+      const A = at(s0, side * FRONT), B = at(s1, side * FRONT);
+    // On the inside of a corner the fronts bunch up: leave those lots empty (a small open corner) rather than squeeze a building in.
+    if (A.distanceTo(B) < 0.6 * w) continue;
+    // Further back the lot can fold over itself, so make the building shallower until its back wall runs the same way as its front.
+    let depth = DEPTH, C, D;
+    for (;;) {
+      C = at(s0, side * (FRONT + depth)); D = at(s1, side * (FRONT + depth));
+      if (depth < 4 || (D.x - C.x) * (B.x - A.x) + (D.z - C.z) * (B.z - A.z) > 0.3 * w * w) break;
+      depth *= 0.75;
     }
-  }
-  instances(new THREE.SphereGeometry(0.42, 10, 8), new THREE.MeshBasicMaterial(), lanterns);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
-  scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x2a1a1a })));
-
-  const t = track(34, 0, _at), gate = new THREE.Group();
-  const redMat = new THREE.MeshLambertMaterial({ color: 0xb3261e, emissive: 0x400a08 }), greenMat = new THREE.MeshLambertMaterial({ color: 0x1f6b4a, emissive: 0x06241a });
-  for (const x of [-8.6, 8.6]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.9, 11, 0.9), redMat); p.position.set(x, 5.5, 0); gate.add(p); }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(19.5, 0.8, 0.8), redMat); beam.position.y = 9.4; gate.add(beam);
-  for (const [wid, y] of [[23, 11.4], [14, 13.2]]) { const r = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.5, 2.6), greenMat); r.position.y = y; gate.add(r); }
-  const post = new THREE.Mesh(new THREE.BoxGeometry(11, 1.6, 0.7), redMat); post.position.y = 12.3; gate.add(post);
-  const plate = canvasTex(256, 96, (c, w, h) => {
-    c.fillStyle = '#1d2a6b'; c.fillRect(0, 0, w, h); c.strokeStyle = '#ffc93a'; c.lineWidth = 6; c.strokeRect(5, 5, w - 10, h - 10);
-    c.fillStyle = '#ffc93a'; c.font = 'bold 60px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('華 埠', w / 2, h / 2 + 3);
-  });
-  for (const dz of [-0.42, 0.42]) {
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.1), new THREE.MeshBasicMaterial({ map: plate }));
-    sign.position.set(0, 10.55, dz); if (dz < 0) sign.rotation.y = Math.PI; gate.add(sign);
-  }
-  gate.position.copy(t.pos); gate.rotation.y = heading(t.tan); scene.add(gate);
-}
-
-// Parked cars, street lamps and street trees
-{
-  const bodies = [], cabins = [], unders = [], glass = new THREE.Color(0x1a2230), dark = new THREE.Color(0x111114);
-  const PAINT = [0xf2c230, 0xf2c230, 0xf2c230, 0xe8e8ea, 0x1b1b1f, 0x9aa0a8, 0xa3241f, 0x1d3f7a, 0x2f5d3a, 0xd9d2c0];
-  for (const side of [-1, 1]) for (let s = 3; s < L - 6; s += 6.3) {
-    if (rnd() > 0.6 || zone(s) === 'bridge' || zone(s + 5) === 'bridge' || zone(s - 5) === 'bridge' || (s > 25 && s < 45)) continue;
-    const t = track(s, side * 6.75, _at), ry = heading(t.tan), van = rnd() < 0.15;
-    const p = (dy, back = 0) => new THREE.Vector3(t.pos.x - t.tan.x * back, t.pos.y + dy, t.pos.z - t.tan.z * back);
-    bodies.push({ pos: p(van ? 1.15 : 0.72), ry, color: new THREE.Color(van ? pick([0xe8e8ea, 0x7a5a2a, 0x1d3f7a]) : pick(PAINT)), scale: new THREE.Vector3(1, van ? 2.2 : 1, van ? 1.2 : 1) });
-    if (!van) cabins.push({ pos: p(1.36, 0.2), ry, color: glass });
-    unders.push({ pos: p(0.22), ry, color: dark, scale: new THREE.Vector3(1, 1, van ? 1.2 : 1) });
-  }
-  const carMat = new THREE.MeshLambertMaterial();
-  instances(new THREE.BoxGeometry(1.75, 0.72, 4.4), carMat, bodies);
-  instances(new THREE.BoxGeometry(1.55, 0.58, 2.3), carMat, cabins);
-  instances(new THREE.BoxGeometry(1.8, 0.4, 3.9), carMat, unders);
-
-  const poles = [], lamps = [], trunks = [], crowns = [];
-  for (let s = 20, k = 0; s < L; s += 42, k++) {
-    const side = k % 2 ? 1 : -1, t = track(s, side * 8.3, _at), onBridge = zone(s) === 'bridge';
-    poles.push({ pos: new THREE.Vector3(t.pos.x, t.pos.y + 3.6, t.pos.z) });
-    lamps.push({ pos: new THREE.Vector3(t.pos.x - t.right.x * side * 0.9, t.pos.y + 7.3, t.pos.z - t.right.z * side * 0.9) });
-    if (!onBridge && rnd() < (zone(s) === 'les' ? 0.75 : 0.35)) {
-      const u = track(s + 16, -side * 9.4, _at), k2 = 0.8 + rnd() * 0.5;
-      trunks.push({ pos: new THREE.Vector3(u.pos.x, u.pos.y + 2.2, u.pos.z) });
-      crowns.push({ pos: new THREE.Vector3(u.pos.x, u.pos.y + 5.6, u.pos.z), scale: new THREE.Vector3(k2, k2, k2), color: new THREE.Color().setHSL(0.3 + rnd() * 0.05, 0.4, 0.2 + rnd() * 0.08) });
+      const lo = p => new THREE.Vector3(p.x, -1, p.z), mdl = p => new THREE.Vector3(p.x, base, p.z), hi = p => new THREE.Vector3(p.x, top, p.z);
+      // the front, read left to right from the street
+      const [Lp, Rp] = side > 0 ? [B, A] : [A, B];
+      quad(type.front, mdl(Lp), mdl(Rp), hi(Rp), hi(Lp)); type.uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+      // plain walls: under the front, both sides, the back, the roof
+      col.copy(type.wall).multiplyScalar(0.55);
+      quad(wallPos, lo(A), lo(B), mdl(B), mdl(A)); pushCol(col, 6);
+      quad(wallPos, lo(A), lo(C), hi(C), hi(A)); pushCol(col, 6);
+      quad(wallPos, lo(B), lo(D), hi(D), hi(B)); pushCol(col, 6);
+      quad(wallPos, lo(C), lo(D), hi(D), hi(C)); pushCol(col, 6);
+      quad(wallPos, hi(A), hi(B), hi(D), hi(C)); pushCol(roof, 6);
+      lots.push({ mid, side, base, zn, height: type.height });
     }
+    for (const zn of ['chinatown', 'les']) for (const t of facades[zn]) if (t.front.length)
+      meshFrom(t.front, new THREE.MeshBasicMaterial({ map: t.tex, color: 0xe9e0e4, side: THREE.DoubleSide }), t.uv);
+    meshFrom(wallPos, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }), null, wallCol);
   }
-  instances(new THREE.CylinderGeometry(0.09, 0.12, 7.2, 6), new THREE.MeshLambertMaterial({ color: 0x23262b }), poles);
-  instances(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a8 }), lamps);
-  instances(new THREE.CylinderGeometry(0.16, 0.22, 4.4, 6), new THREE.MeshLambertMaterial({ color: 0x4a3626 }), trunks);
-  instances(new THREE.IcosahedronGeometry(2.3, 1), new THREE.MeshLambertMaterial({ flatShading: true }), crowns);
-}
 
-// The bridge: railings, two blue towers, cables
-{
-  const steel = new THREE.MeshLambertMaterial({ color: 0x4f74ad, emissive: 0x0c1626 });
-  const rail = canvasTex(64, 32, (c, w, h) => {
-    c.clearRect(0, 0, w, h); c.strokeStyle = '#6f8fc0'; c.lineWidth = 3;
-    c.strokeRect(1.5, 1.5, w - 3, h - 3); c.beginPath(); c.moveTo(0, 0); c.lineTo(w, h); c.moveTo(w, 0); c.lineTo(0, h); c.stroke();
-  });
-  rail.wrapS = THREE.RepeatWrapping;
-  const railMat = new THREE.MeshBasicMaterial({ map: rail, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
-  for (const side of [-1, 1]) {
-    const pos = [], uv = [];
-    for (let s = bridgeA; s < bridgeB; s += 2) {
-      const a = at(s, side * FRONT, 0.16), b = at(Math.min(s + 2, bridgeB), side * FRONT, 0.16);
-      quad(pos, a, b, new THREE.Vector3(b.x, b.y + 1.4, b.z), new THREE.Vector3(a.x, a.y + 1.4, a.z)); uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
-    }
-    meshFrom(pos, railMat, uv);
-  }
-  const span = bridgeB - bridgeA, t1 = bridgeA + span * 0.3, t2 = bridgeA + span * 0.7, TOP = 46;
-  for (const s of [t1, t2]) {
-    const t = track(s, 0, _at), tower = new THREE.Group();
-    for (const x of [-13.6, 13.6]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(2.6, TOP + 30, 3.6), steel); leg.position.set(x, (TOP - 30) / 2, 0); tower.add(leg); }
-    for (const y of [15, 22, TOP - 1.5]) { const beam = new THREE.Mesh(new THREE.BoxGeometry(27.2, y === 22 ? 1.2 : 3, 3), steel); beam.position.y = y; tower.add(beam); }
-    tower.position.copy(t.pos); tower.rotation.y = heading(t.tan); scene.add(tower);
-  }
-  const cableH = s => {
-    if (s < t1) return 1.4 + (TOP - 1.4) * ((s - bridgeA) / (t1 - bridgeA)) ** 2;
-    if (s > t2) return 1.4 + (TOP - 1.4) * ((bridgeB - s) / (bridgeB - t2)) ** 2;
-    return 5 + (TOP - 5) * (2 * (s - t1) / (t2 - t1) - 1) ** 2;
-  };
-  const line = [];
-  for (const side of [-1, 1]) {
-    let prev = null;
-    for (let s = bridgeA; s <= bridgeB + 0.01; s += 6) {
-      const p = at(s, side * 13.6, cableH(s));
-      if (prev) line.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
-      prev = p;
-      const d = at(s, side * 13.6, 0.2); if (cableH(s) > 2.5) line.push(p.x, p.y, p.z, d.x, d.y, d.z);     // hanger down to the deck
-    }
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
-  scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x9db6dd })));
-}
-
-// Skyline: taller blocks behind the streets, towers downtown and across the water
-{
-  const windows = rep => {
-    const tex = canvasTex(64, 128, (c, w, h) => {
-      c.fillStyle = '#262b3d'; c.fillRect(0, 0, w, h);
-      for (let y = 4; y < h; y += 8) for (let x = 4; x < w; x += 8) { c.fillStyle = rnd() < 0.38 ? pick(['#ffd98a', '#ffe6b0', '#bcd2ff']) : '#1a1e2c'; c.fillRect(x, y, 5, 5); }
+  // Everything that repeats (signs, lanterns, cars, lamps, trees, skyline) is drawn as instances
+  function instances(geometry, material, list) {
+    if (!list.length) return null;
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    list.forEach((it, i) => {
+      q.setFromEuler(e.set(0, it.ry || 0, 0));
+      m.compose(it.pos, q, it.scale || new THREE.Vector3(1, 1, 1)); mesh.setMatrixAt(i, m);
+      if (it.color) mesh.setColorAt(i, it.color);
     });
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rep[0], rep[1]);
-    return new THREE.MeshBasicMaterial({ map: tex });
-  };
-  const box = new THREE.BoxGeometry(1, 1, 1), mid = [], tall = [];
-  const add = (list, x, z, wd, ht) => list.push({ pos: new THREE.Vector3(x, ht / 2 - 1, z), scale: new THREE.Vector3(wd, ht, wd * (0.7 + rnd() * 0.6)), ry: rnd() < 0.5 ? 0 : 0.3, color: new THREE.Color().setHSL(0.62, 0.1, 0.55 + rnd() * 0.45) });
-  const inWater = (x, z) => x > 715 && x < 1485 && z < 745;
-  for (let i = 0; i < 2600 && mid.length < 300; i++) {
-    const x = -450 + rnd() * 2300, z = -450 + rnd() * 1650;
-    if (inWater(x, z) || nearestRoad(x, z).d < 52) continue;
-    add(mid, x, z, 20 + rnd() * 16, 26 + rnd() * 40);
+    mesh.frustumCulled = false; scene.add(mesh); return mesh;
   }
-  for (let i = 0; i < 46; i++) add(tall, -1000 + rnd() * 720, -1000 + rnd() * 900, 34 + rnd() * 30, 110 + rnd() * 230);     // downtown
-  for (let i = 0; i < 30; i++) add(tall, 700 + rnd() * 800, -1500 + rnd() * 500, 30 + rnd() * 30, 50 + rnd() * 150);        // across the water
-  for (let i = 0; i < 24; i++) add(tall, -300 + rnd() * 2200, 1250 + rnd() * 400, 30 + rnd() * 26, 60 + rnd() * 120);      // uptown
-  instances(box, windows([2, 3]), mid);
-  instances(box, windows([4, 12]), tall);
+  const heading = t => Math.atan2(t.x, t.z);
+
+  // Signs that stick out over the sidewalk
+  {
+    const WORDS = ['海鮮酒家', '茶樓', '麵家', '餅店', '藥房', '金舖', '書局', '點心', 'BAR', 'DELI', 'PIZZA', 'TATTOO'];
+    const COLORS = [['#b3261e', '#ffe9a8'], ['#f2c230', '#7a1010'], ['#1f6b3a', '#fff3d0'], ['#ffffff', '#b3261e'], ['#1d2a6b', '#ffe14a'], ['#111114', '#ff4a8a'], ['#111114', '#4affd0']];
+    const geo = new THREE.BoxGeometry(1.25, 4.2, 0.16);
+    const byWord = WORDS.map(word => {
+      const [bg, fg] = /[A-Z]/.test(word) ? pick(COLORS.slice(4)) : pick(COLORS.slice(0, 5));
+      const tex = canvasTex(64, 216, (c, w, h) => {
+        c.fillStyle = bg; c.fillRect(0, 0, w, h); c.strokeStyle = fg; c.lineWidth = 3; c.strokeRect(3, 3, w - 6, h - 6);
+        c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
+        const chars = [...word], size = Math.min(44, (h - 20) / chars.length - 4); c.font = `bold ${size}px sans-serif`;
+        chars.forEach((ch, i) => c.fillText(ch, w / 2, 12 + (h - 24) * (i + 0.5) / chars.length));
+      });
+      return { latin: /[A-Z]/.test(word), list: [], mat: new THREE.MeshBasicMaterial({ map: tex }) };
+    });
+    for (const lot of lots) {
+      if (rnd() > (lot.zn === 'chinatown' ? 0.6 : 0.25)) continue;
+      const pool = byWord.filter(b => lot.zn === 'chinatown' ? !b.latin || rnd() < 0.1 : b.latin || rnd() < 0.15);
+      if (!pool.length) continue;
+      const s = lot.mid + (rnd() - 0.5) * 6, t = track(s, lot.side * (FRONT - 0.8), _at);
+      pick(pool).list.push({ pos: new THREE.Vector3(t.pos.x, lot.base + 5.2 + rnd() * 5, t.pos.z), ry: heading(t.tan) });
+    }
+    for (const b of byWord) instances(geo, b.mat, b.list);
+  }
+
+  // Chinatown: strings of red lanterns across the street, and a gate at the start
+  {
+    const lanterns = [], line = [], red = new THREE.Color(0xff3b1f), gold = new THREE.Color(0xffc93a);
+    const strung = s => { const z = ((s % L) + L) % L; return z < chinatownEnd - 30 || z > chinatownStart + 30; };
+    for (let s = 12; s < L; s += 26) {
+      if (!strung(s)) continue;
+      let prev = null;
+      for (let k = -5; k <= 5; k++) {
+        const p = at(s, k * 2.1, 8.6 - 1.1 * (1 - (k / 5) ** 2));
+        if (prev) line.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
+        prev = p;
+        if (Math.abs(k) < 5) lanterns.push({ pos: new THREE.Vector3(p.x, p.y - 0.45, p.z), color: k === 0 ? gold : red, scale: new THREE.Vector3(1, 0.85, 1) });
+      }
+    }
+    instances(new THREE.SphereGeometry(0.42, 10, 8), new THREE.MeshBasicMaterial(), lanterns);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
+    scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x2a1a1a })));
+
+    const t = track(34, 0, _at), gate = new THREE.Group();
+    const redMat = new THREE.MeshLambertMaterial({ color: 0xb3261e, emissive: 0x400a08 }), greenMat = new THREE.MeshLambertMaterial({ color: 0x1f6b4a, emissive: 0x06241a });
+    for (const x of [-8.6, 8.6]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.9, 11, 0.9), redMat); p.position.set(x, 5.5, 0); gate.add(p); }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(19.5, 0.8, 0.8), redMat); beam.position.y = 9.4; gate.add(beam);
+    for (const [wid, y] of [[23, 11.4], [14, 13.2]]) { const r = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.5, 2.6), greenMat); r.position.y = y; gate.add(r); }
+    const post = new THREE.Mesh(new THREE.BoxGeometry(11, 1.6, 0.7), redMat); post.position.y = 12.3; gate.add(post);
+    const plate = canvasTex(256, 96, (c, w, h) => {
+      c.fillStyle = '#1d2a6b'; c.fillRect(0, 0, w, h); c.strokeStyle = '#ffc93a'; c.lineWidth = 6; c.strokeRect(5, 5, w - 10, h - 10);
+      c.fillStyle = '#ffc93a'; c.font = 'bold 60px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('華 埠', w / 2, h / 2 + 3);
+    });
+    for (const dz of [-0.42, 0.42]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.1), new THREE.MeshBasicMaterial({ map: plate }));
+      sign.position.set(0, 10.55, dz); if (dz < 0) sign.rotation.y = Math.PI; gate.add(sign);
+    }
+    gate.position.copy(t.pos); gate.rotation.y = heading(t.tan); scene.add(gate);
+  }
+
+  // Parked cars, street lamps and street trees
+  {
+    const bodies = [], cabins = [], unders = [], glass = new THREE.Color(0x1a2230), dark = new THREE.Color(0x111114);
+    const PAINT = [0xf2c230, 0xf2c230, 0xf2c230, 0xe8e8ea, 0x1b1b1f, 0x9aa0a8, 0xa3241f, 0x1d3f7a, 0x2f5d3a, 0xd9d2c0];
+    for (const side of [-1, 1]) for (let s = 3; s < L - 6; s += 6.3) {
+      if (rnd() > 0.6 || zone(s) === 'bridge' || zone(s + 5) === 'bridge' || zone(s - 5) === 'bridge' || (s > 25 && s < 45)) continue;
+      const t = track(s, side * 6.86, _at), ry = heading(t.tan), van = rnd() < 0.15;
+      const p = (dy, back = 0) => new THREE.Vector3(t.pos.x - t.tan.x * back, t.pos.y + dy, t.pos.z - t.tan.z * back);
+      bodies.push({ pos: p(van ? 1.15 : 0.72), ry, color: new THREE.Color(van ? pick([0xe8e8ea, 0x7a5a2a, 0x1d3f7a]) : pick(PAINT)), scale: new THREE.Vector3(1, van ? 2.2 : 1, van ? 1.2 : 1) });
+      if (!van) cabins.push({ pos: p(1.36, 0.2), ry, color: glass });
+      unders.push({ pos: p(0.22), ry, color: dark, scale: new THREE.Vector3(1, 1, van ? 1.2 : 1) });
+    }
+    const carMat = new THREE.MeshLambertMaterial();
+    instances(new THREE.BoxGeometry(1.7, 0.72, 4.4), carMat, bodies);
+    instances(new THREE.BoxGeometry(1.55, 0.58, 2.3), carMat, cabins);
+    instances(new THREE.BoxGeometry(1.72, 0.4, 3.9), carMat, unders);
+
+    const poles = [], lamps = [], trunks = [], crowns = [];
+    for (let s = 20, k = 0; s < L; s += 42, k++) {
+      const side = k % 2 ? 1 : -1, t = track(s, side * 8.3, _at), onBridge = zone(s) === 'bridge';
+      poles.push({ pos: new THREE.Vector3(t.pos.x, t.pos.y + 3.6, t.pos.z) });
+      lamps.push({ pos: new THREE.Vector3(t.pos.x - t.right.x * side * 0.9, t.pos.y + 7.3, t.pos.z - t.right.z * side * 0.9) });
+      if (!onBridge && rnd() < (zone(s) === 'les' ? 0.75 : 0.35)) {
+        const u = track(s + 16, -side * 9.4, _at), k2 = 0.8 + rnd() * 0.5;
+        trunks.push({ pos: new THREE.Vector3(u.pos.x, u.pos.y + 2.2, u.pos.z) });
+        crowns.push({ pos: new THREE.Vector3(u.pos.x, u.pos.y + 5.6, u.pos.z), scale: new THREE.Vector3(k2, k2, k2), color: new THREE.Color().setHSL(0.3 + rnd() * 0.05, 0.4, 0.2 + rnd() * 0.08) });
+      }
+    }
+    instances(new THREE.CylinderGeometry(0.09, 0.12, 7.2, 6), new THREE.MeshLambertMaterial({ color: 0x23262b }), poles);
+    instances(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a8 }), lamps);
+    instances(new THREE.CylinderGeometry(0.16, 0.22, 4.4, 6), new THREE.MeshLambertMaterial({ color: 0x4a3626 }), trunks);
+    instances(new THREE.IcosahedronGeometry(2.3, 1), new THREE.MeshLambertMaterial({ flatShading: true }), crowns);
+  }
+
+  // The bridge: railings, two blue towers, cables
+  {
+    const steel = new THREE.MeshLambertMaterial({ color: 0x4f74ad, emissive: 0x0c1626 });
+    const rail = canvasTex(64, 32, (c, w, h) => {
+      c.clearRect(0, 0, w, h); c.strokeStyle = '#6f8fc0'; c.lineWidth = 3;
+      c.strokeRect(1.5, 1.5, w - 3, h - 3); c.beginPath(); c.moveTo(0, 0); c.lineTo(w, h); c.moveTo(w, 0); c.lineTo(0, h); c.stroke();
+    });
+    rail.wrapS = THREE.RepeatWrapping;
+    const railMat = new THREE.MeshBasicMaterial({ map: rail, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
+    for (const side of [-1, 1]) {
+      const pos = [], uv = [];
+      for (let s = bridgeA; s < bridgeB; s += 2) {
+        const a = at(s, side * FRONT, 0.16), b = at(Math.min(s + 2, bridgeB), side * FRONT, 0.16);
+        quad(pos, a, b, new THREE.Vector3(b.x, b.y + 1.4, b.z), new THREE.Vector3(a.x, a.y + 1.4, a.z)); uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+      }
+      meshFrom(pos, railMat, uv);
+    }
+    const span = bridgeB - bridgeA, t1 = bridgeA + span * 0.3, t2 = bridgeA + span * 0.7, TOP = 46;
+    for (const s of [t1, t2]) {
+      const t = track(s, 0, _at), tower = new THREE.Group();
+      for (const x of [-13.6, 13.6]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(2.6, TOP + 30, 3.6), steel); leg.position.set(x, (TOP - 30) / 2, 0); tower.add(leg); }
+      for (const y of [15, 22, TOP - 1.5]) { const beam = new THREE.Mesh(new THREE.BoxGeometry(27.2, y === 22 ? 1.2 : 3, 3), steel); beam.position.y = y; tower.add(beam); }
+      tower.position.copy(t.pos); tower.rotation.y = heading(t.tan); scene.add(tower);
+    }
+    const cableH = s => {
+      if (s < t1) return 1.4 + (TOP - 1.4) * ((s - bridgeA) / (t1 - bridgeA)) ** 2;
+      if (s > t2) return 1.4 + (TOP - 1.4) * ((bridgeB - s) / (bridgeB - t2)) ** 2;
+      return 5 + (TOP - 5) * (2 * (s - t1) / (t2 - t1) - 1) ** 2;
+    };
+    const line = [];
+    for (const side of [-1, 1]) {
+      let prev = null;
+      for (let s = bridgeA; s <= bridgeB + 0.01; s += 6) {
+        const p = at(s, side * 13.6, cableH(s));
+        if (prev) line.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
+        prev = p;
+        const d = at(s, side * 13.6, 0.2); if (cableH(s) > 2.5) line.push(p.x, p.y, p.z, d.x, d.y, d.z);     // hanger down to the deck
+      }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
+    scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x9db6dd })));
+  }
+
+  // Skyline: taller blocks behind the streets, towers downtown and across the water
+  {
+    const windows = rep => {
+      const tex = canvasTex(64, 128, (c, w, h) => {
+        c.fillStyle = '#262b3d'; c.fillRect(0, 0, w, h);
+        for (let y = 4; y < h; y += 8) for (let x = 4; x < w; x += 8) { c.fillStyle = rnd() < 0.38 ? pick(['#ffd98a', '#ffe6b0', '#bcd2ff']) : '#1a1e2c'; c.fillRect(x, y, 5, 5); }
+      });
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rep[0], rep[1]);
+      return new THREE.MeshBasicMaterial({ map: tex });
+    };
+    const box = new THREE.BoxGeometry(1, 1, 1), mid = [], tall = [];
+    const add = (list, x, z, wd, ht) => list.push({ pos: new THREE.Vector3(x, ht / 2 - 1, z), scale: new THREE.Vector3(wd, ht, wd * (0.7 + rnd() * 0.6)), ry: rnd() < 0.5 ? 0 : 0.3, color: new THREE.Color().setHSL(0.62, 0.1, 0.55 + rnd() * 0.45) });
+    const inWater = (x, z) => x > 715 && x < 1485 && z < 735;
+    for (let i = 0; i < 2600 && mid.length < 300; i++) {
+      const x = -450 + rnd() * 2300, z = -450 + rnd() * 1650;
+      if (inWater(x, z) || nearestRoad(x, z).d < 52) continue;
+      add(mid, x, z, 20 + rnd() * 16, 26 + rnd() * 40);
+    }
+    for (let i = 0; i < 46; i++) add(tall, -1000 + rnd() * 720, -1000 + rnd() * 900, 34 + rnd() * 30, 110 + rnd() * 230);     // downtown
+    for (let i = 0; i < 30; i++) add(tall, 1750 + rnd() * 700, -1300 + rnd() * 1500, 30 + rnd() * 30, 50 + rnd() * 150);     // the far bank
+    for (let i = 0; i < 24; i++) add(tall, -300 + rnd() * 2200, 1250 + rnd() * 400, 30 + rnd() * 26, 60 + rnd() * 120);      // uptown
+    instances(box, windows([2, 3]), mid);
+    instances(box, windows([4, 12]), tall);
+  }
 }
+
+// Scene: a road through rolling country hills, in daylight
+function buildHills() {
+  scene.background = new THREE.Color(0x9ccfee); scene.fog = new THREE.Fog(0x9ccfee, 120, 650); skyDome.visible = false;
+  hemi.color.set(0xdff2ff); hemi.groundColor.set(0x4a6b3a); hemi.intensity = 1.1;
+  sun.color.set(0xfff1d6); sun.intensity = 1.6; sun.position.set(300, 500, 200);
+  // HILL scales every height. At 0.5 the road's grade is about 3% at the median, 8% at the steep end, 13% at most.
+  const HILL = 0.5;
+  function hills(x, z) {
+    return HILL * (22 * Math.sin(x / 190) * Math.cos(z / 230) + 9 * Math.sin((x + z) / 95) + 4 * Math.cos((x - 2 * z) / 60));
+  }
+  const ctrl = [];
+  const NCTRL = 28;
+  for (let i = 0; i < NCTRL; i++) {
+    const a = i / NCTRL * Math.PI * 2;
+    const r = 560 + 140 * Math.sin(3 * a + 1) + 80 * Math.sin(5 * a + 2) + 40 * Math.cos(7 * a);
+    ctrl.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
+  }
+  layRoad(ctrl);
+  setHeights(p => hills(p.x, p.z));
+  function groundY(x, z) {
+    const n = nearestRoad(x, z), h = hills(x, z);
+    if (n.i < 0) return h;
+    return lerp(roadY[n.i] - 0.35, h, smoothstep(ROAD_HALF + 2, 38, n.d));
+  }
+
+  // Ground
+  {
+    const size = 2600, seg = 220;
+    const g = new THREE.PlaneGeometry(size, size, seg, seg); g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position, colors = new Float32Array(pos.count * 3), c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), y = groundY(x, z);
+      pos.setY(i, y);
+      const n = 0.5 + 0.5 * Math.sin(x * 0.05 + Math.cos(z * 0.04) * 3);
+      c.setHSL(0.27 + n * 0.05, 0.45, 0.30 + n * 0.08 + y * 0.002);
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })));
+  }
+
+  // Road ribbon with a dashed centre line
+  {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256;
+    const cx = cv.getContext('2d');
+    cx.fillStyle = '#3b3f45'; cx.fillRect(0, 0, 64, 256);
+    for (let i = 0; i < 600; i++) { cx.fillStyle = `rgba(255,255,255,${Math.random() * 0.05})`; cx.fillRect(Math.random() * 64, Math.random() * 256, 1, 1); }
+    cx.fillStyle = '#ddd'; cx.fillRect(1, 0, 2, 256); cx.fillRect(61, 0, 2, 256);
+    cx.fillStyle = '#f2c230'; cx.fillRect(31, 0, 2, 110);
+    const tex = new THREE.CanvasTexture(cv); tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8; tex.colorSpace = THREE.SRGBColorSpace;
+    const verts = [], uvs = [], idx = [];
+    for (let i = 0; i <= M; i++) {
+      const p = pts[i % M], r = rights[i % M];
+      verts.push(p.x - r.x * ROAD_HALF, p.y + 0.04, p.z - r.z * ROAD_HALF, p.x + r.x * ROAD_HALF, p.y + 0.04, p.z + r.z * ROAD_HALF);
+      uvs.push(0, i * STEP / 12, 1, i * STEP / 12);
+      if (i < M) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide })));
+  }
+
+  // Trees
+  {
+    const N = 900;
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.45, 3, 6), new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), N);
+    const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 7, 7), new THREE.MeshLambertMaterial({ color: 0x2f6b34 }), N);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
+    let n = 0;
+    while (n < N) {
+      const x = (Math.random() - 0.5) * 2400, z = (Math.random() - 0.5) * 2400;
+      if (nearestRoad(x, z).d < ROAD_HALF + 8) continue;
+      const y = groundY(x, z), k = 0.7 + Math.random() * 0.9;
+      s.set(k, k, k);
+      m.compose(p.set(x, y + 1.5 * k, z), q, s); trunk.setMatrixAt(n, m);
+      m.compose(p.set(x, y + 6 * k, z), q, s); crown.setMatrixAt(n, m);
+      crown.setColorAt(n, col.setHSL(0.3 + Math.random() * 0.06, 0.45, 0.22 + Math.random() * 0.1));
+      n++;
+    }
+    scene.add(trunk, crown);
+  }
+
+  // Glowing arches over the road every 400 m
+  {
+    const pillar = new THREE.BoxGeometry(0.8, 9, 0.8), beam = new THREE.BoxGeometry(ROAD_HALF * 2 + 2.4, 0.8, 0.8);
+    const mat = new THREE.MeshLambertMaterial({ color: 0x223344, emissive: 0x1a5cff, emissiveIntensity: 0.6 });
+    for (let s = 200; s < L - 100; s += 400) {
+      const t = track(s), grp = new THREE.Group();
+      const a = new THREE.Mesh(pillar, mat), b = new THREE.Mesh(pillar, mat), c = new THREE.Mesh(beam, mat);
+      a.position.set(-ROAD_HALF - 0.8, 4.5, 0); b.position.set(ROAD_HALF + 0.8, 4.5, 0); c.position.set(0, 9, 0);
+      grp.add(a, b, c); grp.position.copy(t.pos);
+      grp.rotation.y = Math.atan2(t.tan.x, t.tan.z);
+      scene.add(grp);
+    }
+  }
+}
+
+if (settings.scene === 'hills') buildHills(); else buildCity();
 
 // ---------------------------------------------------------------------------
 // Bike (handlebars and front wheel seen from the rider's eyes) and blaster
@@ -919,7 +1058,9 @@ const sfx = (() => {
 // Enemies, enemy fire and pickups
 // ---------------------------------------------------------------------------
 const droneGeo = new THREE.IcosahedronGeometry(1.1, 0);
-const droneMat = new THREE.MeshLambertMaterial({ color: 0xd5dcec, emissive: 0x39404f, flatShading: true });
+// Light drones against the evening city, dark ones against the daytime sky
+const DRONE_GLOW = settings.scene === 'hills' ? 0x000000 : 0x39404f;
+const droneMat = new THREE.MeshLambertMaterial({ color: settings.scene === 'hills' ? 0x3a3f4a : 0xd5dcec, emissive: DRONE_GLOW, flatShading: true });
 const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3355 });
 const hunterGeo = new THREE.OctahedronGeometry(1.3, 0);
 const hunterMat = new THREE.MeshLambertMaterial({ color: 0xc81e1e, emissive: 0x550000, flatShading: true });
@@ -1138,7 +1279,7 @@ function rideReport() {
     navigator.userAgent,
     `Input: ${trainer.device ? (trainer.device.name || 'trainer') : 'keyboard only'}${trainer.device ? (trainer.connected ? ', connected' : ', not connected') : ''}; hills sent to trainer: ${trainer.canControl ? 'yes' : 'no'}`,
     `Gamepad: ${padName || 'none seen'}`,
-    `Settings: ${settings.weight} kg, FTP ${settings.ftp} W, hill feel ${settings.diff}%`,
+    `Settings: ${settings.weight} kg, FTP ${settings.ftp} W, hill feel ${settings.diff}%, scene ${settings.scene}`,
     `Ride: ${Math.floor(rideTime / 60)}:${String(Math.floor(rideTime % 60)).padStart(2, '0')}, ${(player.s / 1000).toFixed(2)} km, average ${avg} W, max ${Math.round(maxPower)} W, top speed ${(topSpeed * 3.6).toFixed(1)} km/h`,
     `Game: score ${totalScore()}, wave ${wave}, ${kills} kills, shield ${Math.round(player.shield)}`,
     `Grades sent: ${trainer.gradesSent} (lowest ${trainer.gradeMin.toFixed(1)}%, highest ${trainer.gradeMax.toFixed(1)}%), refused ${trainer.refused}, no answer ${trainer.timeouts}`,
@@ -1193,7 +1334,7 @@ function shoot(overdrive) {
   if (target.isOrb) { target.dead = true; explode(target.mesh.position, 0xff7744, 1); score += 5; return; }
   target.hp--; sfx.hit();
   const mat = target.type === 'drone' ? target.body.material : target.mesh.material;
-  mat.emissive?.setHex(0xffffff); setTimeout(() => mat.emissive?.setHex(target.type === 'drone' ? 0x39404f : 0x550000), 60);
+  mat.emissive?.setHex(0xffffff); setTimeout(() => mat.emissive?.setHex(target.type === 'drone' ? DRONE_GLOW : 0x550000), 60);
   if (target.hp <= 0) {
     target.dead = true; kills++;
     score += target.type === 'drone' ? 100 : 250;
@@ -1370,6 +1511,7 @@ function frame() {
   if (playing && !paused) update(dt);
   else if (!playing) menuCamera(dt);
   updateEffects(dt);
+  skyDome.position.copy(camera.position);
   renderer.render(scene, camera);
 }
 frame();

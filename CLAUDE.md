@@ -20,8 +20,13 @@ Browser FPS driven by a Wahoo KICKR over Web Bluetooth. Everything is in `index.
     game-over screens).
   - Fallback: Cycling Power service 0x1818, measurement 0x2A63 (read only, cadence from crank revs).
   - Older KICKR firmware without FTMS would need Wahoo's own control characteristic; not done.
-- World: a generated city. `CORNERS` lists the street corners of the loop; the road is a closed
+- World: two scenes, `buildCity()` and `buildHills()`; `settings.scene` picks one when the page loads
+  (the start-screen menu saves the choice and reloads). Both call `layRoad(ctrl)` then
+  `setHeights(fn)`, which fill the shared road arrays that `track()` reads. The hills scene is the
+  original one (`hills(x, z)` height function, ground mesh, trees, arches).
+- The city: `CORNERS` lists the street corners of the loop; the road is a closed
   Catmull-Rom curve through them with rounded corners (`curve`, sampled into `pts`, M = 4000).
+  The sky is a dome that follows the camera (`skyDome`, hidden in the hills scene).
   `elev(s)` gives the road height (gentle waves, a hump over the bridge, a hill), then it is smoothed.
   `track(s, lateral)` returns position, tangent, right vector and grade at distance s; `zone(s)` says
   chinatown, bridge or les. `rnd()` is a seeded random number generator, so the city is the same on
